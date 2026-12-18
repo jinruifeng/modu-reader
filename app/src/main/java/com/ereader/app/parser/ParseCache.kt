@@ -113,10 +113,15 @@ object ParseCache {
         }
     }
 
-    /** 删除某本书的解析缓存（按内部文件路径的哈希）。 */
+    /** 删除某本书的解析缓存（磁盘 + 进程内内存层）。 */
     fun clear(context: Context, uriString: String) {
         val path = runCatching { Uri.parse(uriString).path }.getOrNull() ?: return
         runCatching { File(cacheDir(context), "${keyOf(path)}.bin").delete() }
         runCatching { File(cacheDir(context), "${keyOf(path)}.tmp").delete() }
+        // 同步清除内存层：否则删除书籍后，进程内仍持有该书的 ParsedBook，
+        // 既占内存，又可能在同路径文件被替换时读到旧解析结果。内存 key 含指纹前缀，
+        // 用遍历匹配 path 的方式按前缀剔除对应条目。
+        val prefix = "$path|"
+        memCache.snapshot().keys.filter { it.startsWith(prefix) }.forEach { memCache.remove(it) }
     }
 }

@@ -11,8 +11,8 @@ android {
 
     defaultConfig {
         applicationId = "com.ereader.app"
-        versionCode = 133
-        versionName = "1.1.4"
+        versionCode = 134
+        versionName = "1.1.5"
         resValue("string", "app_name", "墨读")
         minSdk = 23
         targetSdk = 35

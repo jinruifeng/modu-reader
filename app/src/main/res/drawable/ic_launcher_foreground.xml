@@ -4,8 +4,8 @@
     android:width="108dp" android:height="108dp"
     android:viewportWidth="108" android:viewportHeight="108">
 
-    <!-- 墨读：蓝色渐变展开书本，整体缩放到自适应图标安全区内 -->
-    <group android:pivotX="54" android:pivotY="54" android:scaleX="0.9" android:scaleY="0.9" android:translateY="4">
+    <!-- 墨读：蓝色渐变展开书本 + 正上方金色音量柱；整体缩放到自适应图标安全区内 -->
+    <group android:pivotX="54" android:pivotY="54" android:scaleX="0.9" android:scaleY="0.9">
         <!-- 书本左页 -->
         <path android:pathData="M54 46 C45 41 33 39 23 43 L23 80 C33 77 45 79 54 85 Z">
             <aapt:attr name="android:fillColor">
@@ -27,5 +27,9 @@
         <path android:pathData="M29 55 C37 52 45 54 50 58 M29 63 C37 60 45 62 50 66 M29 71 C37 68 45 70 50 74 M79 55 C71 52 63 54 58 58 M79 63 C71 60 63 62 58 66 M79 71 C71 68 63 70 58 74"
             android:fillColor="@android:color/transparent" android:strokeColor="#FFFFFF"
             android:strokeWidth="2" android:strokeLineCap="round" android:strokeAlpha="0.9"/>
+        <!-- 金色音量柱：底边齐平、中间最高的山峰状 -->
+        <path android:pathData="M38 32.5 L38 39.5 M46 26.5 L46 39.5 M54 20.5 L54 39.5 M62 26.5 L62 39.5 M70 32.5 L70 39.5"
+            android:fillColor="@android:color/transparent" android:strokeColor="#F0A830"
+            android:strokeWidth="5" android:strokeLineCap="round"/>
     </group>
 </vector>
