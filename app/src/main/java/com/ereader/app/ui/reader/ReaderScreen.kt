@@ -264,7 +264,7 @@ private object PagingCache {
     // v18：【排版美观·字距根治】两端对齐字距上限 0.30em→0.12em + 段末短行放弃拉伸；
     // 正文 left 也归一为两端对齐（消除行尾参差）。这些都改变每行的 justifyExtraSp 与
     // 渲染对齐，旧缓存是修复前的产物，换目录强制重建，避免命中后仍是"字距爆炸"的旧排版。
-    private const val DIR = "paging_cache_v18"
+    private const val DIR = "paging_cache_v19"
     private data class Entry(val key: String, val paging: BookPaging) : java.io.Serializable
 
     /**

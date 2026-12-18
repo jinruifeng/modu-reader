@@ -389,13 +389,19 @@ object Paginator {
                         val justifyExtraSp = if (effectiveAlign == androidx.compose.ui.text.style.TextAlign.Justify && i < count - 1) {
                             val availableW = (if (i == 0) contentWidthPx.toFloat() - indentPx else contentWidthPx.toFloat())
                             val gaps = (lineText.length - 1).coerceAtLeast(1)
-                            // 【排版美观·根治字距爆炸】中文两端对齐的舒适字距上限取字号的 12%
-                            // （约 0.12em）。旧值 0.30em 在"段落倒数第二行断行偏短"时（如截图
-                            // "不对，是胸器，起码有"一行仅占半行宽），会把字距拉到字宽的近三分之一，
-                            // 呈现"不 对 ， 是 胸 器"这种明显稀疏、极不美观的排版。降到 0.12em 后：
-                            // 常规满行（末行只差 1~2 字）补偿量约 0.05~0.11em，仍严丝合缝右对齐；
-                            // 只有留白超过约 3 字的异常短行才会触发下方的"放弃对齐"保护。
-                            val maxExtraSp = style.fontSize.value * 0.12f
+                            // ===== 【根治·对齐判据】用「留白字数」而非「字距 em」判断该不该拉满 =====
+                            // 上一版用固定字距上限 0.12em，只要补偿超过它就整行放弃对齐——这误伤了
+                            // 正常断行行：满行只少 1~2 字（下一字是标点放不下）时所需补偿常达
+                            // 0.18~0.24em > 0.12em，被误判"短行"放弃，右端就短一截（实测段首行、
+                            // 含标点行右端比满行短约 2 字，正是用户所见"还是没对齐"）。
+                            // 正确判据：看这一行【留白相当于几个字】。满行少 1~2 字是断行常态，必须
+                            // 拉满以严格对齐右端；只有留白 > 约 2.8 字的真·短行（段末孤行/半行）才
+                            // 放弃，避免字距爆炸。一个全角字像素宽 = 字号(sp) × 每 sp 像素。
+                            val charWpx = style.fontSize.value * pxPerSp
+                            // 字距增量硬上限 0.35em：真正防稀疏靠的是上面的「留白 > 2.8 字即放弃」，
+                            // 半行已被判据拦下不会走到这里；此上限只需容纳正常满行的补偿即可，
+                            // 设太低会让满行也拉不满（右端差一点），故放宽到字宽 1/3 略多。
+                            val maxExtraSp = style.fontSize.value * 0.35f
                             // 视觉末字右边缘目标：距可用右边界 0.6px（防取整裁字，视觉上等同贴边）。
                             val targetVisualRight = availableW - 0.6f
                             // getBoundingBox 参数是【字符 offset】（非行号，见 Compose 源码
@@ -417,11 +423,12 @@ object Paginator {
                                 0f
                             } else {
                                 val idealSp = need / gaps / pxPerSp
-                                // 【短行放弃对齐】若把本行拉满所需的字距已超过舒适上限（即留白
-                                // 超过约 2~3 个字），强行拉满只会字距爆炸、依然难看。此时放弃
-                                // 两端对齐（保持左对齐、右端自然留白），这正是多看/微信读书对
-                                // 段末短行的通行处理：宁可右端留白，也不要稀疏的"大字距"。
-                                if (idealSp > maxExtraSp) 0f else idealSp.coerceIn(0f, maxExtraSp)
+                                // 【根治·放弃判据】按留白字数决定，不再按字距 em 决定：
+                                //  · 留白 ≤ 2.6 字：这是断行常态（满行只差 1~2 字），按需拉满，
+                                //    字距增量被 maxExtraSp 封顶，既对齐又不爆炸。
+                                //  · 留白 > 2.6 字：真·短行（段末孤行/半行），放弃两端对齐，
+                                //    保持左对齐自然留白，宁可右端不齐也不要稀疏的大字距。
+                                if (need > charWpx * 2.6f) 0f else idealSp.coerceIn(0f, maxExtraSp)
                             }
                         } else 0f
                         // 【孤行控制 widow control】段落末行只剩 1~2 个字（如「影。」）时，
