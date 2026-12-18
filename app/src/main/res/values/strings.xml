@@ -1,0 +1,21 @@
+<resources>
+    <string name="shelf">书架</string>
+    <string name="settings">设置</string>
+    <string name="import_book">导入图书</string>
+    <string name="search_hint">搜索书名或作者</string>
+    <string name="reading">正在阅读</string>
+    <string name="continue_reading">继续阅读</string>
+    <string name="empty_shelf">书架空空，先导入几本书吧</string>
+    <string name="chapter">目录</string>
+    <string name="bookmark">书签</string>
+    <string name="font_size">字号</string>
+    <string name="line_height">行距</string>
+    <string name="brightness">亮度</string>
+    <string name="theme_color">背景色</string>
+    <string name="page_turn">翻页方式</string>
+    <string name="about">关于</string>
+    <string name="delete">删除</string>
+    <string name="cancel">取消</string>
+    <string name="confirm">确定</string>
+    <string name="open_source_notice">支持 EPUB / TXT / PDF / CBZ / MOBI / AZW3</string>
+</resources>

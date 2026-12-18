@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+
+    <!-- 墨读：蓝色渐变展开书本，整体缩放到自适应图标安全区内 -->
+    <group android:pivotX="54" android:pivotY="54" android:scaleX="0.9" android:scaleY="0.9" android:translateY="4">
+        <!-- 书本左页 -->
+        <path android:pathData="M54 46 C45 41 33 39 23 43 L23 80 C33 77 45 79 54 85 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient android:startColor="#2B5AA8" android:endColor="#4A86D8"
+                    android:startX="23" android:startY="41" android:endX="54" android:endY="85" android:type="linear"/>
+            </aapt:attr>
+        </path>
+        <!-- 书本右页 -->
+        <path android:pathData="M54 46 C63 41 75 39 85 43 L85 80 C75 77 63 79 54 85 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient android:startColor="#4A86D8" android:endColor="#8FC0F0"
+                    android:startX="54" android:startY="85" android:endX="85" android:endY="41" android:type="linear"/>
+            </aapt:attr>
+        </path>
+        <!-- 书脊 -->
+        <path android:pathData="M54 46 L54 85" android:fillColor="@android:color/transparent"
+            android:strokeColor="#1B3E7A" android:strokeWidth="2.4" android:strokeLineCap="round"/>
+        <!-- 书页文字线 -->
+        <path android:pathData="M29 55 C37 52 45 54 50 58 M29 63 C37 60 45 62 50 66 M29 71 C37 68 45 70 50 74 M79 55 C71 52 63 54 58 58 M79 63 C71 60 63 62 58 66 M79 71 C71 68 63 70 58 74"
+            android:fillColor="@android:color/transparent" android:strokeColor="#FFFFFF"
+            android:strokeWidth="2" android:strokeLineCap="round" android:strokeAlpha="0.9"/>
+    </group>
+</vector>

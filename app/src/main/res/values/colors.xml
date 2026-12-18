@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="eye_background">#FFF7F3E9</color>
+    <color name="paper_light">#FFFAF6EC</color>
+    <color name="primary_warm">#FF8D6E63</color>
+    <color name="shelf_background">#FFF3EFE7</color>
+</resources>
