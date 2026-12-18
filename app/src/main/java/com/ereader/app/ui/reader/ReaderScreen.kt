@@ -176,6 +176,9 @@ private data class ChapterPaginateInput(
     val paragraphStarts: List<Int>
 )
 
+/** 骨架阶段占位章的统一提示文本（提取为常量，供"占位章快速分页"省电路径识别复用）。 */
+private const val SKELETON_PLACEHOLDER = "本章正在排版加载中，请稍候…"
+
 /**
  * 全书分页输入的快照。
  * [charFingerprint] = 各章正文总字数：骨架书远小于完整书，用来区分两版、防止分页缓存串味。
@@ -258,7 +261,10 @@ private object PagingCache {
     // 字体/缩进测量与换行点，升级强制重排，避免旧缓存保留错误底色与换行。
     // v17：【二次打开秒开·根因修复】缓存 key 去掉 charFingerprint/parseComplete，让骨架阶段
     // 也能命中完整分页；旧 key 结构不同，换目录彻底隔离，避免陈旧缓存干扰。
-    private const val DIR = "paging_cache_v17"
+    // v18：【排版美观·字距根治】两端对齐字距上限 0.30em→0.12em + 段末短行放弃拉伸；
+    // 正文 left 也归一为两端对齐（消除行尾参差）。这些都改变每行的 justifyExtraSp 与
+    // 渲染对齐，旧缓存是修复前的产物，换目录强制重建，避免命中后仍是"字距爆炸"的旧排版。
+    private const val DIR = "paging_cache_v18"
     private data class Entry(val key: String, val paging: BookPaging) : java.io.Serializable
 
     /**
@@ -708,10 +714,9 @@ private fun ReaderContent(
                     val isSkeleton = !parseComplete && ch.kind == ChapterKind.HTML &&
                         ch.text.isBlank() && ch.pages.isEmpty()
                     if (isSkeleton) {
-                        val placeholder = "本章正在排版加载中，请稍候…"
                         ChapterPaginateInput(
                             ch,
-                            listOf(SourceBlock.Text(placeholder, 0)),
+                            listOf(SourceBlock.Text(SKELETON_PLACEHOLDER, 0)),
                             listOf(0)
                         )
                     } else {
@@ -871,23 +876,57 @@ private fun ReaderContent(
             }
 
             // 单章分页函数：把 style 固定下来供并行/串行复用。
-            fun paginateOne(ci: Int, input: ChapterPaginateInput) = Paginator.paginate(
-                sources = input.sources,
-                measurer = measurer,
-                style = bodyTextStyle,
-                contentWidthPx = contentWidthPx,
-                contentHeightPx = contentHeightPx,
-                lineHeightPx = lineHeightPx,
-                titleHeightPx = titleHeightPx,
-                imageHeightPx = imageHeightPx,
-                paragraphGapPx = paragraphGapPx,
-                chapterIndex = ci,
-                chapterTitle = input.chapter.title,
-                paragraphStarts = input.paragraphStarts,
-                styledSpans = input.chapter.styledSpans,
-                baseFontFamily = fontFamily,
-                baseIndentSp = if (settings.paragraphIndent) settings.fontSize * 2f else 0f
-            )
+            fun paginateOne(ci: Int, input: ChapterPaginateInput): List<BookPage> {
+                // 【省电·骨架占位章快速分页】骨架阶段（全书尚未解析完）里，parseHead 仅解析
+                // 首屏几十章，其余数百~上千章正文都是同一句占位提示，且这批占位页在后台
+                // parseRest 完成后会被真实正文全部替换、又从不写缓存。旧实现对每个占位章
+                // 都跑一遍完整 Paginator（含 TextMeasurer.measure + CSS span 遍历 + 字体解析），
+                // 首次打开大书时数百次无效测量是 CPU 满载、发热耗电的一处纯浪费。
+                // 这里直接构造与 Paginator 单行输出等价的占位页：零测量、零 span 处理，
+                // 观感与进度/章节结构完全一致（一行占位文本、endsParagraph、章号均对齐）。
+                if (!chapterInputs.complete && input.sources.size == 1 &&
+                    input.sources[0] is SourceBlock.Text &&
+                    (input.sources[0] as SourceBlock.Text).text == SKELETON_PLACEHOLDER
+                ) {
+                    return listOf(
+                        BookPage(
+                            blocks = listOf(
+                                PageBlock.Line(
+                                    LaidLine(
+                                        text = SKELETON_PLACEHOLDER,
+                                        paragraphIndex = 0,
+                                        charStart = 0,
+                                        charEnd = SKELETON_PLACEHOLDER.length,
+                                        indentFirst = true,
+                                        endsParagraph = true
+                                    )
+                                )
+                            ),
+                            chapterIndex = ci,
+                            chapterTitle = input.chapter.title,
+                            paragraphStarts = input.paragraphStarts,
+                            styledSpans = input.chapter.styledSpans
+                        )
+                    )
+                }
+                return Paginator.paginate(
+                    sources = input.sources,
+                    measurer = measurer,
+                    style = bodyTextStyle,
+                    contentWidthPx = contentWidthPx,
+                    contentHeightPx = contentHeightPx,
+                    lineHeightPx = lineHeightPx,
+                    titleHeightPx = titleHeightPx,
+                    imageHeightPx = imageHeightPx,
+                    paragraphGapPx = paragraphGapPx,
+                    chapterIndex = ci,
+                    chapterTitle = input.chapter.title,
+                    paragraphStarts = input.paragraphStarts,
+                    styledSpans = input.chapter.styledSpans,
+                    baseFontFamily = fontFamily,
+                    baseIndentSp = if (settings.paragraphIndent) settings.fontSize * 2f else 0f
+                )
+            }
 
             // ===== 渐进首屏 + 后台限流补全（向秒开看齐）=====
             // 根因：旧代码对全书所有章节（可达 865 章）一次性 async，全部打到
@@ -2010,12 +2049,13 @@ private fun PageView(
                         // ===== EPUB CSS 段落样式执行 =====
                         // 与 Paginator.paginate 的测量样式严格一致：字体族/对齐/首行缩进
                         // 都从 LaidLine 携带的 CSS 提取结果构建，保证换行点不错位。
+                        // 【正文统一两端对齐】与分页侧 Paginator 的 paraAlign 判定严格同源：
+                        // justify/left/未声明 一律两端对齐（中文小说正文惯例，消除行尾参差）；
+                        // 仅 center/right 保留原书（标题/落款/诗歌）。
                         val align = when (line.textAlign) {
-                            "justify" -> TextAlign.Justify
                             "center" -> TextAlign.Center
                             "right" -> TextAlign.Right
-                            "left" -> TextAlign.Left
-                            else -> bodyStyle.textAlign
+                            else -> TextAlign.Justify
                         }
                         // 【两端对齐·可靠方案】Compose 的 TextAlign.Justify 只拉伸"非末行"，
                         // 而每行是独立 Text（=末行），故单行永不拉伸——这正是右边对不齐的根因。

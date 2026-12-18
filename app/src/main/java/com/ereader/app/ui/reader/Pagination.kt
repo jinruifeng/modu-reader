@@ -303,14 +303,16 @@ object Paginator {
                         ?: baseFontFamily ?: style.fontFamily
 
                     // 对齐：EPUB 段落覆盖（justify/center/left/right）。
+                    // 【正文统一两端对齐】中文小说正文默认两端对齐；原书 CSS 里写 text-align:left
+                    // 的正文段若照搬会导致行尾参差（用户截图所见宋体书右边缘不齐）。这里把
+                    // justify/left/未声明 一律按两端对齐处理，仅 center/right（标题/落款/诗歌）
+                    // 保留原书排版。测量侧与渲染侧 ReaderScreen 的 align 判定严格同源。
                     val paraAlign = when (paraStyle?.textAlign) {
-                        "justify" -> androidx.compose.ui.text.style.TextAlign.Justify
                         "center" -> androidx.compose.ui.text.style.TextAlign.Center
                         "right" -> androidx.compose.ui.text.style.TextAlign.Right
-                        "left" -> androidx.compose.ui.text.style.TextAlign.Left
-                        else -> null
+                        else -> androidx.compose.ui.text.style.TextAlign.Justify
                     }
-                    val effectiveAlign = paraAlign ?: style.textAlign
+                    val effectiveAlign = paraAlign
                     // 居中/右对齐的标题行不做首行缩进：否则换行测量会因首行少一个缩进量而
                     // 与渲染不一致，且渲染侧视觉中心右移导致"标题不居中"。与渲染侧同规则。
                     val suppressIndent = effectiveAlign ==
@@ -387,7 +389,13 @@ object Paginator {
                         val justifyExtraSp = if (effectiveAlign == androidx.compose.ui.text.style.TextAlign.Justify && i < count - 1) {
                             val availableW = (if (i == 0) contentWidthPx.toFloat() - indentPx else contentWidthPx.toFloat())
                             val gaps = (lineText.length - 1).coerceAtLeast(1)
-                            val maxExtraSp = style.fontSize.value * 0.30f
+                            // 【排版美观·根治字距爆炸】中文两端对齐的舒适字距上限取字号的 12%
+                            // （约 0.12em）。旧值 0.30em 在"段落倒数第二行断行偏短"时（如截图
+                            // "不对，是胸器，起码有"一行仅占半行宽），会把字距拉到字宽的近三分之一，
+                            // 呈现"不 对 ， 是 胸 器"这种明显稀疏、极不美观的排版。降到 0.12em 后：
+                            // 常规满行（末行只差 1~2 字）补偿量约 0.05~0.11em，仍严丝合缝右对齐；
+                            // 只有留白超过约 3 字的异常短行才会触发下方的"放弃对齐"保护。
+                            val maxExtraSp = style.fontSize.value * 0.12f
                             // 视觉末字右边缘目标：距可用右边界 0.6px（防取整裁字，视觉上等同贴边）。
                             val targetVisualRight = availableW - 0.6f
                             // getBoundingBox 参数是【字符 offset】（非行号，见 Compose 源码
@@ -408,7 +416,12 @@ object Paginator {
                             if (need <= 0.8f) {
                                 0f
                             } else {
-                                (need / gaps / pxPerSp).coerceIn(0f, maxExtraSp)
+                                val idealSp = need / gaps / pxPerSp
+                                // 【短行放弃对齐】若把本行拉满所需的字距已超过舒适上限（即留白
+                                // 超过约 2~3 个字），强行拉满只会字距爆炸、依然难看。此时放弃
+                                // 两端对齐（保持左对齐、右端自然留白），这正是多看/微信读书对
+                                // 段末短行的通行处理：宁可右端留白，也不要稀疏的"大字距"。
+                                if (idealSp > maxExtraSp) 0f else idealSp.coerceIn(0f, maxExtraSp)
                             }
                         } else 0f
                         // 【孤行控制 widow control】段落末行只剩 1~2 个字（如「影。」）时，
