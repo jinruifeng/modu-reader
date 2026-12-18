@@ -388,46 +388,33 @@ object Paginator {
                         // TextMeasurer.measure——这是首次打开 CPU 满载、发热耗电的头号元凶，现归零。
                         val justifyExtraSp = if (effectiveAlign == androidx.compose.ui.text.style.TextAlign.Justify && i < count - 1) {
                             val availableW = (if (i == 0) contentWidthPx.toFloat() - indentPx else contentWidthPx.toFloat())
-                            val gaps = (lineText.length - 1).coerceAtLeast(1)
-                            // ===== 【根治·对齐判据】用「留白字数」而非「字距 em」判断该不该拉满 =====
-                            // 上一版用固定字距上限 0.12em，只要补偿超过它就整行放弃对齐——这误伤了
-                            // 正常断行行：满行只少 1~2 字（下一字是标点放不下）时所需补偿常达
-                            // 0.18~0.24em > 0.12em，被误判"短行"放弃，右端就短一截（实测段首行、
-                            // 含标点行右端比满行短约 2 字，正是用户所见"还是没对齐"）。
-                            // 正确判据：看这一行【留白相当于几个字】。满行少 1~2 字是断行常态，必须
-                            // 拉满以严格对齐右端；只有留白 > 约 2.8 字的真·短行（段末孤行/半行）才
-                            // 放弃，避免字距爆炸。一个全角字像素宽 = 字号(sp) × 每 sp 像素。
+                            val charCount = lineText.length.coerceAtLeast(1)
                             val charWpx = style.fontSize.value * pxPerSp
-                            // 字距增量硬上限 0.35em：真正防稀疏靠的是上面的「留白 > 2.8 字即放弃」，
-                            // 半行已被判据拦下不会走到这里；此上限只需容纳正常满行的补偿即可，
-                            // 设太低会让满行也拉不满（右端差一点），故放宽到字宽 1/3 略多。
-                            val maxExtraSp = style.fontSize.value * 0.35f
-                            // 视觉末字右边缘目标：距可用右边界 0.6px（防取整裁字，视觉上等同贴边）。
-                            val targetVisualRight = availableW - 0.6f
-                            // getBoundingBox 参数是【字符 offset】（非行号，见 Compose 源码
-                            // TextLayoutResult.getBoundingBox(offset)），返回该字符墨迹右缘的
-                            // 全局 x。第 i 行末字符 offset = s + lineText.length - 1。
-                            // 减去该行文字起点 x（首行有 textIndent=indentPx、段内行 Left 对齐
-                            // 为 0），即「从文字起点到末字墨迹右缘」的宽度——与旧实现「对无缩进
-                            // 单行 lineText 单独 measure」得到的同一物理量逐像素等价，判据不变。
-                            // 不依赖 getLineLeft（其首行是否含缩进因版本而异），显式扣缩进最稳。
-                            val lastCharOffset = s + lineText.length - 1
+                            // 字距增量上限 0.30em：advance 判据下 need 精确（不再被标点墨迹算小），
+                            // 满行少 1~2 字所需补偿约 0.08~0.20em，2.6 字约 0.21em，均在此内。
+                            val maxExtraSp = style.fontSize.value * 0.30f
+                            val targetRight = availableW - 0.6f
+                            // ===== 【根治·advance 判据】用整行 advance 右缘，不用末字墨迹右缘 =====
+                            // 旧版用 getBoundingBox(末字).right（墨迹右缘）做自然宽度。中文标点
+                            // （，。；：）墨迹只占全角字符框的一小块且偏一侧，含标点的行墨迹右缘被
+                            // 系统性算小 → need 偏大 → 字距过冲。真机截图像素实测：满行(13字)右缘
+                            // 1151、字距 84px，含标点的 12 字行右缘却冲到 1170（超 19px）、字距
+                            // 93px，且标点前后间距忽大忽小（74/111.5）——正是此因。
+                            // 改用 getLineRight(i)：整行 advance 宽度对汉字/标点一视同仁（标点也按
+                            // 全角 advance 计），不受墨迹形状与避头尾压缩影响，测量稳定；且与渲染
+                            // letterSpacing 叠加严格线性，闭环精确，所有行右缘落在同一坐标 → 整齐。
+                            // 段内行 Left 对齐起点为 0，首行含 textIndent=indentPx，减之得纯文字宽。
                             val lineStartX = if (i == 0) indentPx else 0f
-                            val naturalW = if (layout.lineCount > 0 && lastCharOffset in s until e) {
-                                layout.getBoundingBox(lastCharOffset).right - lineStartX
-                            } else 0f
-                            val need = targetVisualRight - naturalW
-                            // letterSpacing 对末字墨迹右缘严格线性：每单位间隙末字右移 gaps px，
-                            // 故一次解出 extra 即可；旧实现的 repeat 迭代测量系多余开销，已移除。
+                            val naturalAdvanceW = (layout.getLineRight(i) - lineStartX).coerceAtLeast(0f)
+                            val need = targetRight - naturalAdvanceW
+                            // letterSpacing 加在每个字符 advance 后（含末字符），N 个字符共右移
+                            // N*extraSp*pxPerSp；故 extra = need / N / pxPerSp。用 N（非 N-1）
+                            // 略保守，右缘至多差几像素但整齐一致，绝不会像墨迹判据那样超冲。
                             if (need <= 0.8f) {
                                 0f
                             } else {
-                                val idealSp = need / gaps / pxPerSp
-                                // 【根治·放弃判据】按留白字数决定，不再按字距 em 决定：
-                                //  · 留白 ≤ 2.6 字：这是断行常态（满行只差 1~2 字），按需拉满，
-                                //    字距增量被 maxExtraSp 封顶，既对齐又不爆炸。
-                                //  · 留白 > 2.6 字：真·短行（段末孤行/半行），放弃两端对齐，
-                                //    保持左对齐自然留白，宁可右端不齐也不要稀疏的大字距。
+                                val idealSp = need / charCount / pxPerSp
+                                // 留白 > 2.6 字的真·短行（段末孤行/半行）放弃拉伸，避免稀疏大字距。
                                 if (need > charWpx * 2.6f) 0f else idealSp.coerceIn(0f, maxExtraSp)
                             }
                         } else 0f

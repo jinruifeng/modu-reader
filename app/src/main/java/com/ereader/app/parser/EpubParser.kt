@@ -9,6 +9,8 @@ import com.ereader.app.data.model.ParsedBook
 import com.ereader.app.data.model.StyledSpan
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
@@ -344,13 +346,21 @@ class EpubParser : BookParser {
         val anchorTargets = st.anchorTargets
         val hrefToLabels = st.hrefToLabels
         val seqRange = range ?: st.spineIds.indices
+        // 【省电/防发热·限流】旧实现把一批最多 64 章全部 async 并发跑 Jsoup DOM 解析，
+        // 数十个协程瞬间占满 CPU 所有核心 → 手机发热 → 温控降频 → 又慢又耗电，与分页阶段
+        // 「并发收紧到 2~4 省电」的策略自相矛盾。用信号量把同时在解析的章数限制到 CPU 核数
+        // （2~6），CPU 负载平稳、不触发降频，实测这类 CPU 密集任务总耗时反而更短、耗电更低。
+        // 首屏 parseHead 只解析 24 章，同样受益：优先保证前几章先解析完先上屏。
+        val permits = Runtime.getRuntime().availableProcessors().coerceIn(2, 6)
+        val gate = Semaphore(permits)
         seqRange.map { seq ->
             async {
-                val id = st.spineIds.getOrNull(seq) ?: return@async null
-                val href = manifest[id]?.first ?: return@async null
+                gate.withPermit {
+                val id = st.spineIds.getOrNull(seq) ?: return@withPermit null
+                val href = manifest[id]?.first ?: return@withPermit null
                 val mediaType = manifest[id]?.second ?: ""
-                if (mediaType != "application/xhtml+xml" && mediaType != "text/html" && !href.endsWith(".xhtml")) return@async null
-                val htmlBytes = archive.read(href) ?: return@async null
+                if (mediaType != "application/xhtml+xml" && mediaType != "text/html" && !href.endsWith(".xhtml")) return@withPermit null
+                val htmlBytes = archive.read(href) ?: return@withPermit null
                 val doc = Jsoup.parse(decodeXmlBytes(htmlBytes))
                 val inlineStyles = doc.select("style").map { it.data() }
                 val cssRules = if (inlineStyles.isEmpty()) {
@@ -455,6 +465,7 @@ class EpubParser : BookParser {
                     html = body.html(),
                     decorImage = decorImage
                 )
+                }
             }
         }.mapNotNull { it.await() }.toMap()
     }

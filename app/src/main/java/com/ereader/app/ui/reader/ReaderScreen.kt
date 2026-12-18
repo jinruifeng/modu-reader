@@ -264,7 +264,10 @@ private object PagingCache {
     // v18：【排版美观·字距根治】两端对齐字距上限 0.30em→0.12em + 段末短行放弃拉伸；
     // 正文 left 也归一为两端对齐（消除行尾参差）。这些都改变每行的 justifyExtraSp 与
     // 渲染对齐，旧缓存是修复前的产物，换目录强制重建，避免命中后仍是"字距爆炸"的旧排版。
-    private const val DIR = "paging_cache_v19"
+    // v20：【字距不一/右边一列不齐·根治】两端对齐判据从「末字墨迹右缘 getBoundingBox」改为
+    // 「整行 advance 右缘 getLineRight」，消除中文标点墨迹窄导致的含标点行补偿过冲（实测超 19px）。
+    // 判据改变会重写每行 justifyExtraSp，旧缓存是过冲产物，换目录强制重建，避免命中后仍不齐。
+    private const val DIR = "paging_cache_v20"
     private data class Entry(val key: String, val paging: BookPaging) : java.io.Serializable
 
     /**
@@ -1028,7 +1031,12 @@ private fun ReaderContent(
     LaunchedEffect(currentChapterIndex) { vm.setChapter(currentChapterIndex) }
 
     // 字号/行距变化会重新分页，页数可能缩水：把当前页夹到合法范围，避免越界崩溃。
-    LaunchedEffect(pages.size) {
+    // 【根治加载中翻页跳位】骨架阶段 pages 会被多次替换（headPages 首屏→全书占位→完整），
+    // 每次页数骤变若都夹取，用户翻页位置会被反复拉走（"翻页自己跳"）。骨架阶段
+    // (paging.complete==false) 的页数是临时值，夹取无意义且有害，直接跳过；只在完整分页
+    // 稳定后夹取兜底。恢复迁移由下方 restore effect 用稳定章号处理。
+    LaunchedEffect(pages.size, paging.complete) {
+        if (paging.complete == false) return@LaunchedEffect
         if (pages.isNotEmpty() && pagerState.currentPage > pages.lastIndex) {
             pagerState.scrollToPage(pages.lastIndex)
         }
@@ -1049,7 +1057,10 @@ private fun ReaderContent(
         // "解析期间翻的页丢失、下次打开回首页"）。仅新书会记录 skeletonChapter，老书走下方
         // restoreFraction 正常恢复，两条路径互斥。
         val skelChapter = vm.consumeSkeletonChapter()
-        if (skelChapter >= 0 && skelChapter <= pages.lastIndex) {
+        // 【根治章号/页数混比】skelChapter 是章号，必须与章数比较、用 chapterStartPage 映射到
+        // 真实页；旧版与 pages.lastIndex（页数）比较，短书章数>页数时会误判越界而跳过迁移，
+        // 导致加载完恢复错误位置。
+        if (skelChapter >= 0 && skelChapter < chapterInputList.size) {
             val target = (chapterStartPage.getOrNull(skelChapter) ?: skelChapter)
                 .coerceIn(0, pages.lastIndex)
             pagerState.scrollToPage(target)

@@ -274,8 +274,13 @@ class ReaderViewModel(
      * 仅对新书生效，避免覆盖老书真实进度。
      */
     fun saveSkeletonProgress(chapterIndex: Int, totalChapters: Int) {
-        if (hadProgressAtOpen || totalChapters <= 0) return
+        if (totalChapters <= 0) return
         val c = chapterIndex.coerceIn(0, totalChapters - 1)
+        // 【根治"加载完跳到不知道哪"】骨架阶段用户主动翻页，就是明确的阅读意图，无论新旧书
+        // 都要记录并迁移到该章真实位置。旧版对老书(hadProgressAtOpen)直接 return，导致骨架
+        // 阶段翻的页在完整分页后被 restoreFraction 拉回打开时的旧位置——表现就是"翻着翻着
+        // 自己跳回去/跳到不知道哪"。现在统一记录：完整分页完成后 restore effect 用该章号
+        // 迁移到该章真实首页，用户翻到哪就从哪继续。
         skeletonChapter = c
         val overall = c.toFloat() / totalChapters.toFloat()
         latestProgress = ProgressSnapshot(overall, c, 0)
