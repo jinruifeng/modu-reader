@@ -360,6 +360,11 @@ class ReaderViewModel(
         }
     }
 
+    /**
+     * 独立于 viewModelScope 的作用域：退出阅读页时 viewModelScope 即将取消，进度/时长写入
+     * 必须用本作用域才能写完。协程均为短命 IO，执行完即释放；作用域对象随 ViewModel 一起
+     * 回收，不 cancel 是刻意的——cancel 会中断 onDispose 刚 launch 的写库协程导致进度丢失。
+     */
     private val progressWriteScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     fun addBookmark(chapterIndex: Int, fraction: Float, excerpt: String) {

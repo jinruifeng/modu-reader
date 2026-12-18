@@ -28,10 +28,16 @@ object PdfRendererHelper {
                 val width = 1100
                 val height = (page.height * width.toFloat() / page.width).toInt().coerceAtLeast(1)
                 val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-                bitmap.eraseColor(Color.WHITE)
-                page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                FileOutputStream(dest).use { bitmap.compress(Bitmap.CompressFormat.JPEG, 88, it) }
-                bitmap.recycle()
+                // 【OOM 根治】bitmap 的 native 内存必须在 finally 释放：渲染或压缩任一步抛异常
+                // 时，旧代码 bitmap.recycle() 被跳过，大图（1100px 宽）native 内存滞留在堆外，
+                // 反复失败会累积到 OOM。放到 finally 后无论成功失败都即时回收。
+                try {
+                    bitmap.eraseColor(Color.WHITE)
+                    page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                    FileOutputStream(dest).use { bitmap.compress(Bitmap.CompressFormat.JPEG, 88, it) }
+                } finally {
+                    bitmap.recycle()
+                }
             } finally {
                 page.close()
             }

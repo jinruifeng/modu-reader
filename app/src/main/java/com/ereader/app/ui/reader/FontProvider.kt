@@ -26,11 +26,20 @@ object FontProvider {
                 ?: throw IllegalArgumentException("请选择 TTF 或 OTF 字体文件")
             val safe = name.replace(Regex("[\\\\/:*?\"<>|]"), "_")
             val dest = File(fontsDir(context), "${System.currentTimeMillis()}_$safe")
-            context.contentResolver.openInputStream(uri).use { input ->
-                requireNotNull(input) { "无法读取字体文件" }
-                FileOutputStream(dest).use { out -> input.copyTo(out) }
+            // 【导入清理】复制中途抛异常（磁盘满/损坏文件/权限变化）时 dest 已创建但方法抛出，
+            // 会留下半成品字体文件长期占用空间。自行清理后重抛，与图书导入处理一致。
+            val input = context.contentResolver.openInputStream(uri)
+                ?: throw IllegalArgumentException("无法读取字体文件")
+            try {
+                input.use { ins -> FileOutputStream(dest).use { out -> ins.copyTo(out) } }
+            } catch (t: Throwable) {
+                runCatching { dest.delete() }
+                throw t
             }
-            require(dest.length() > 0) { "字体文件为空" }
+            if (dest.length() == 0L) {
+                runCatching { dest.delete() }
+                throw IllegalArgumentException("字体文件为空")
+            }
             dest.name
         }
     }

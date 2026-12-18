@@ -78,7 +78,7 @@ fun SettingsScreen(onBack: () -> Unit) {
         }
     ) { padding ->
         // 用 LazyColumn 替代 Column + verticalScroll：只组合可见项，滑动不再一次性测量
-        // 全部滑块/音色卡片/统计图表，解决设置页上下滑动卡顿。
+        // 全部滑块/字体卡片/统计图表，解决设置页上下滑动卡顿。
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
