@@ -58,12 +58,16 @@ object ParserFactory {
      * 统一解析入口：先查落盘缓存（导入时写入，打开时命中），命中直接返回，秒开；
      * 未命中才真正解析并回填缓存。消除「导入解析一次 + 打开再解析一次」的重复全量劳动。
      */
-    suspend fun parse(context: Context, uri: Uri, format: BookFormat): ParsedBook {
-        ParseCache.get(context, uri, format)?.let { return it }
-        val result = parserFor(format).parse(context, uri)
-        ParseCache.put(context, uri, format, result)
-        return result
-    }
+    suspend fun parse(context: Context, uri: Uri, format: BookFormat): ParsedBook =
+        withContext(Dispatchers.IO) {
+            // 【主线程卡顿修复】ParseCache.get/put 是 Java 对象序列化/反序列化（百万字书数 MB、数十万对象），
+            // 必须在 IO 线程。parseHead 非 EPUB 分支与后台兜底都可能从主线程/任意协程进来，统一在此切 IO，
+            // 避免首次打开非 EPUB 时磁盘反序列化卡 UI。各 parser.parse() 内部自带的 withContext(IO) 嵌套无害。
+            ParseCache.get(context, uri, format)?.let { return@withContext it }
+            val result = parserFor(format).parse(context, uri)
+            ParseCache.put(context, uri, format, result)
+            result
+        }
 
     /**
      * 渐进打开第一步：优先返回可立即显示的书。
@@ -90,10 +94,8 @@ object ParserFactory {
             val head = parser.parseHead(context, uri, startChapter)
             return ProgressiveBook(head.book, head)
         }
-        ParseCache.get(context, uri, format)?.let { return ProgressiveBook(it) }
-        val result = parserFor(format).parse(context, uri)
-        ParseCache.put(context, uri, format, result)
-        return ProgressiveBook(result)
+        // 走 parse()：其内部已统一切到 IO 线程做缓存读写，避免主线程 Java 序列化卡顿。
+        return ProgressiveBook(parse(context, uri, format))
     }
 
     /**

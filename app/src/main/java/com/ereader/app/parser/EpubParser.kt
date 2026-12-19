@@ -90,7 +90,14 @@ class EpubParser : BookParser {
         val spineIds: List<String>,
         val anchorTargets: Set<String>,
         val hrefToLabels: LinkedHashMap<String, MutableSet<String>>,
-        val coverBytes: ByteArray?
+        val coverBytes: ByteArray?,
+        /**
+         * 【提速/省电】body 背景图解析缓存：key=body 的 tag/class/id 签名，value=命中的背景 url（无则空串）。
+         * cssBackgroundImage 原本对每一章都全量正则扫描全书 CSS（数百条规则），865 章即数十万次匹配，
+         * 而全书 body 签名通常只有 1~2 种、结果完全相同。按签名缓存后全书只算 1~2 次，解析期 CPU/耗电大降，
+         * 观感与渲染零变化。并发安全：parseFiles 多线程共享同一 Structure。
+         */
+        val bodyBgCache: ConcurrentHashMap<String, String> = ConcurrentHashMap()
     )
 
     /**
@@ -387,7 +394,7 @@ class EpubParser : BookParser {
                 // 仅在背景图是真实图片、且该章确无其它正文插图重复引用时插入，避免误伤纯色背景。
                 run {
                     val bodyEl = doc.body() ?: return@run
-                    val bgUrl = cssBackgroundImage(bodyEl, st.cssTexts)
+                    val bgUrl = cssBackgroundImage(bodyEl, st.cssTexts, st.bodyBgCache)
                         ?: return@run
                     val abs = resolve(href.substringBeforeLast('/', ""), bgUrl)
                     val bgPath = archive.imagePath(abs)
@@ -497,12 +504,20 @@ class EpubParser : BookParser {
 
     private fun cssBackgroundImage(
         body: Element,
-        cssTexts: List<String>
+        cssTexts: List<String>,
+        cache: ConcurrentHashMap<String, String>? = null
     ): String? {
         if (cssTexts.isEmpty()) return null
         val tag = body.tagName().lowercase()
         val classes = body.classNames().map { it.lowercase() }.toSet()
         val id = body.id().lowercase()
+        // 【提速/省电】按 body 签名缓存解析结果：全书绝大多数章 body 签名一致，
+        // 原本每章都要对全书 CSS 做一次全量正则匹配，缓存后同签名只算一次。
+        // 空串表示"该签名无背景图"（ConcurrentHashMap 不接受 null value）。
+        val sig = "$tag|${classes.sorted().joinToString(",")}|$id"
+        if (cache != null) {
+            cache[sig]?.let { return it.ifEmpty { null } }
+        }
         fun selectorMatches(sel: String): Boolean {
             val s = sel.trim().lowercase()
             if (s.isEmpty() || s == "*" || s == "html") return false
@@ -532,9 +547,14 @@ class EpubParser : BookParser {
                 val bgDecl = BG_DECL_RE
                     .findAll(decls).firstOrNull { BG_URL_RE.containsMatchIn(it.groupValues[1]) }
                     ?: continue
-                BG_URL_RE.find(bgDecl.groupValues[1])?.let { return it.groupValues[1] }
+                BG_URL_RE.find(bgDecl.groupValues[1])?.let { m ->
+                    val url = m.groupValues[1]
+                    cache?.put(sig, url)
+                    return url
+                }
             }
         }
+        cache?.put(sig, "")
         return null
     }
 
@@ -763,9 +783,13 @@ class EpubParser : BookParser {
         return null
     }
 
+    /** 【提速】fallback 纯文本提取每层递归都要用，提到类级避免每层重建 setOf。 */
+    private val FALLBACK_BLOCK_TAGS = setOf(
+        "p", "h1", "h2", "h3", "h4", "h5", "h6", "li", "blockquote", "div", "section", "article", "pre"
+    )
+
     private fun extractText(element: Element): String {
-        val blockTags = setOf("p", "h1", "h2", "h3", "h4", "h5", "h6", "li", "blockquote", "div", "section", "article", "pre")
-        val children = element.children().toList().filter { it.tagName() in blockTags }
+        val children = element.children().toList().filter { it.tagName() in FALLBACK_BLOCK_TAGS }
         return if (children.isEmpty()) {
             element.text().trim()
         } else {
