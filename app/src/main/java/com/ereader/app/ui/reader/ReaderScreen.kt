@@ -217,7 +217,11 @@ private data class BookPaging(
  * 单张耗时亚毫秒级；带 path 缓存，避免同一张图在改字号/重复分页时反复 IO。
  * 返回 0 表示读取失败（文件损坏/格式不支持），调用方按「大图满页」保守处理。
  */
-private val imageAspectCache = java.util.concurrent.ConcurrentHashMap<String, Float>()
+// 【内存修复】旧实现用无界 ConcurrentHashMap，跨所有书累积、删书/清缓存后仍驻留，
+// 长期多书阅读会持续增长。改为按条目数限 512 的 LruCache（方法线程安全），自动淘汰最久未用项。
+private val imageAspectCache = object : android.util.LruCache<String, Float>(512) {
+    override fun sizeOf(key: String, value: Float): Int = 1
+}
 private fun readImageAspect(path: String): Float {
     if (path.isBlank()) return 0f
     imageAspectCache[path]?.let { return it }
@@ -230,7 +234,7 @@ private fun readImageAspect(path: String): Float {
     } catch (t: Throwable) {
         0f
     }
-    imageAspectCache[path] = aspect
+    imageAspectCache.put(path, aspect)
     return aspect
 }
 
@@ -273,7 +277,7 @@ private object PagingCache {
     // v21：【字体统一】EPUB 正文不再用原书 CSS 的 Serif 细宋体，改为跟随全局字体（默认 SANS 黑体），
     // 与 TXT 观感一致。字体改变会重写全部分行换行点与 justifyExtraSp，旧缓存是 Serif 测量产物，
     // 换目录强制重建，避免命中后测量(旧字体)与渲染(新字体)错位导致排版错乱。
-    private const val DIR = "paging_cache_v21"
+    private const val DIR = "paging_cache_v22"
     private data class Entry(val key: String, val paging: BookPaging) : java.io.Serializable
 
     /**
@@ -858,7 +862,7 @@ private fun ReaderContent(
         chapterInputs, book?.uriString, book?.fileSize, measurer, bodyTextStyle,
         contentWidthPx, heightReady, lineHeightPx, titleHeightPx, paragraphGapPx, imageHeightPx,
         fontFamily, settings.paragraphIndent, settings.fontSize, settings.fontWeight,
-        settings.font, settings.showFooter, parseComplete
+        settings.font, settings.customFontName, settings.showFooter, parseComplete
     ) {
         if (!heightReady) return@produceState
         value = withContext(Dispatchers.Default) {
@@ -878,6 +882,10 @@ private fun ReaderContent(
                 // 完整缓存是安全的。书内容变化仍由 uriString+fileSize 指纹兜底失效。
                 append(settings.fontSize).append('|').append(settings.lineHeight).append('|')
                 append(settings.fontWeight).append('|').append(settings.font.name).append('|')
+                // 【自定义字体错位修复】CUSTOM 时 font.name 恒为 "CUSTOM"，切换不同字体文件后
+                // 渲染侧按 customFontName 换了字体，分页 key 却不变 → 命中旧字体算出的换行点，
+                // 出现掉字/行尾错位。把实际字体文件名纳入 key，确保换字体即失效重排。
+                append(settings.customFontName).append('|')
                 append(settings.paragraphIndent).append('|').append(settings.showFooter).append('|')
                 // 【根治二次打开不快】缓存 key 必须且只能用「实测正文高度 contentHeightPx」：
                 // 每页能放几行完全由它决定。此前 key 用 statusBarTop/navBarBottom，

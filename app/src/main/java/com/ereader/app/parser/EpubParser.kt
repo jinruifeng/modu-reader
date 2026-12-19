@@ -584,14 +584,19 @@ class EpubParser : BookParser {
         fun addChapter(label: String, fc: FileContent, start: Int, end: Int) {
             val safeStart = start.coerceIn(0, fc.text.length)
             val safeEnd = end.coerceIn(safeStart, fc.text.length)
-            val chapterText = fc.text.substring(safeStart, safeEnd).trim()
+            val rawChapter = fc.text.substring(safeStart, safeEnd)
+            val chapterText = rawChapter.trim()
             if (chapterText.isBlank() && fc.images.isEmpty()) return
+            // 【富文本错位修复】chapterText 被 trim() 削掉了首尾空白，若 spans 只减 safeStart，
+            // 则每段的坐标会整体偏移「被裁掉的前导字符数」，导致颜色/标签块染到错误文字上。
+            // 与 RichTextExtractor.extract 保持一致：算出前导裁剪量并同步平移 span 起止。
+            val leadingRemoved = rawChapter.length - rawChapter.trimStart().length
             val spans = fc.spans
                 .filter { it.end > safeStart && it.start < safeEnd }
                 .map {
                     StyledSpan(
-                        (it.start - safeStart).coerceAtLeast(0),
-                        (it.end - safeStart).coerceAtMost(chapterText.length),
+                        (it.start - safeStart - leadingRemoved).coerceAtLeast(0),
+                        (it.end - safeStart - leadingRemoved).coerceAtMost(chapterText.length),
                         it.color, it.background, it.bold, it.isBlock,
                         it.fontFamilyHint, it.italic, it.textAlign, it.textIndentEm, it.isParagraphStyle
                     )

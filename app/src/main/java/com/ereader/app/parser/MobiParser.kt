@@ -32,6 +32,9 @@ class MobiParser(private val targetFormat: BookFormat = BookFormat.MOBI) : BookP
 
         val numRecords = u16be(bytes, 76)
         require(numRecords > 1) { "无效的 Palm 数据库" }
+        // 【损坏文件防护】每条记录偏移占 8 字节，伪造的 numRecords 会让 u32be 越界崩溃。
+        // 解析表必须完整落在文件内，否则直接判定为无效文件。
+        require(78L + numRecords.toLong() * 8L <= bytes.size) { "记录表损坏，不是有效的 MOBI" }
         val offsets = (0 until numRecords).map { i -> u32be(bytes, 78 + i * 8).toLong() and 0xFFFFFFFF }
         fun record(i: Int): ByteArray {
             val start = offsets[i].toInt()
@@ -41,6 +44,8 @@ class MobiParser(private val targetFormat: BookFormat = BookFormat.MOBI) : BookP
         }
 
         val rec0 = record(0)
+        // 【损坏文件防护】record(0) 在偏移非法时返回空数组，直接索引会越界崩溃。
+        require(rec0.size >= 10) { "首记录损坏，不是有效的 MOBI" }
         var compression = u16be(rec0, 0)
         val textLength = u32be(rec0, 4).toLong() and 0xFFFFFFFFL
         val textRecordCount = u16be(rec0, 8)

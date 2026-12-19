@@ -27,6 +27,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class ReaderViewModel(
     application: Application,
@@ -163,17 +164,25 @@ class ReaderViewModel(
                             .getOrNull()
                             ?.takeIf { it.chapters.isNotEmpty() }
                             ?: runCatching { ParserFactory.parse(app, uri, b.format) }.getOrNull()
-                        launch(Dispatchers.Main) {
-                            if (full != null && full.chapters.isNotEmpty()) {
-                                // 后台补全只替换正文与字数前缀，不重置章号/恢复信号。
-                                applyParsed(full, b.lastChapter, restoreState = false)
-                                _parseComplete.value = true
-                            } else {
-                                // 【双失败根治】parseRest 与同步兜底都失败：绝不能置 parseComplete=true——
-                                // 那会把"只有首屏正文、后面空章"的骨架书当完整书，isSkeleton 判定失效后
-                                // 后续章节变成永久空白页，用户无从感知。改为明确报错，走错误页提示，
-                                // 引导用户重新打开/检查文件，比静默展示残书更诚实、可恢复。
-                                _error.value = "本书正文加载失败，请重新打开或检查文件是否完整"
+                        withContext(Dispatchers.Main) {
+                            // 【门闩兜底】必须用 withContext 而非内层 launch：内层 launch 的 Job 未被
+                            // 外层作用域跟踪，applyParsed 一旦抛异常，_parseComplete 永不置位且异常被
+                            // 静默吞掉，UI 永久卡在"页码统计中"。改为同作用域内 runCatching，任何
+                            // 失败都收敛到明确错误态，绝不留下悬空的解析门闩。
+                            runCatching {
+                                if (full != null && full.chapters.isNotEmpty()) {
+                                    // 后台补全只替换正文与字数前缀，不重置章号/恢复信号。
+                                    applyParsed(full, b.lastChapter, restoreState = false)
+                                    _parseComplete.value = true
+                                } else {
+                                    // 【双失败根治】parseRest 与同步兜底都失败：绝不能置 parseComplete=true——
+                                    // 那会把"只有首屏正文、后面空章"的骨架书当完整书，isSkeleton 判定失效后
+                                    // 后续章节变成永久空白页，用户无从感知。改为明确报错，走错误页提示，
+                                    // 引导用户重新打开/检查文件，比静默展示残书更诚实、可恢复。
+                                    _error.value = "本书正文加载失败，请重新打开或检查文件是否完整"
+                                }
+                            }.onFailure {
+                                _error.value = it.message ?: "本书正文加载失败"
                             }
                         }
                     }
