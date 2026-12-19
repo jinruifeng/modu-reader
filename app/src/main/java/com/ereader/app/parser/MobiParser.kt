@@ -22,6 +22,8 @@ class MobiParser(private val targetFormat: BookFormat = BookFormat.MOBI) : BookP
 
     // 【消除重复编译】extractText 递归对每层 DOM 调用，旧写法每层现造 Regex，深层文档累计可观。
     private val multiNewlineRe = Regex("\n{3,}")
+    /** extractText 递归每层都会用块级标签集合，提到类级避免逐层重建。 */
+    private val blockTags = setOf("p", "h1", "h2", "h3", "h4", "h5", "h6", "li", "blockquote", "div")
 
     override suspend fun parse(context: Context, uri: Uri): ParsedBook = withContext(Dispatchers.IO) {
         val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
@@ -174,8 +176,7 @@ class MobiParser(private val targetFormat: BookFormat = BookFormat.MOBI) : BookP
     }
 
     private fun extractText(element: org.jsoup.nodes.Element): String {
-        val tags = setOf("p", "h1", "h2", "h3", "h4", "h5", "h6", "li", "blockquote", "div")
-        val children = element.children().toList().filter { it.tagName() in tags }
+        val children = element.children().toList().filter { it.tagName() in blockTags }
         return if (children.isEmpty()) element.text().trim()
         else children.joinToString("\n\n") { extractText(it) }.replace(multiNewlineRe, "\n\n").trim()
     }

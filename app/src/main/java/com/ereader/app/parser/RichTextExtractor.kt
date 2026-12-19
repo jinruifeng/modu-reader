@@ -5,6 +5,7 @@ import com.ereader.app.data.model.StyledSpan
 import org.jsoup.nodes.Element
 import org.jsoup.nodes.Node
 import org.jsoup.nodes.TextNode
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * 从 EPUB 的 HTML/CSS 提取样式，忠实还原主流阅读器里"执行原书 CSS"的效果。
@@ -37,6 +38,31 @@ object RichTextExtractor {
     // 显著降低解析期 CPU 占用与 GC 压力（首次打开发热/耗电的主因）。
     private val EMPHASIS_TAGS = setOf("b", "strong")
     private val INLINE_EVALUATOR = org.jsoup.select.QueryParser.parse("span,b,strong,em,i,font,a")
+
+    /**
+     * 【提速/省电·选择器预解析缓存】resolveStyle 对「每元素 × 每条 CSS 规则」调用 selectorMatches，
+     * 旧实现每次都对 selector 字符串重新 trim/lowercase + 正则 findAll 拆 token。一本百万字书有
+     * 数万元素 × 数百规则 = 数百万次重复解析，而 selector 是固定 key（全书仅几十~几百种），
+     * 结果完全相同。这里把「selector → 解析后的 (tag, tokens, 是否含空格)」缓存起来，
+     * 首次算一次，其余全部哈希命中，解析期 CPU 与分配大幅下降、发热耗电同步降低。纯等价变换。
+     */
+    private class ParsedSelector(val usable: Boolean, val tag: String?, val tokens: List<String>, val hasSpace: Boolean)
+    private val selectorCache = ConcurrentHashMap<String, ParsedSelector>()
+    private fun parsedSelector(selector: String): ParsedSelector =
+        selectorCache.getOrPut(selector) {
+            val sel = selector.trim().lowercase()
+            if (sel.isEmpty()) {
+                ParsedSelector(false, null, emptyList(), false)
+            } else {
+                val tag = if (sel[0].isLetter()) {
+                    val idx = sel.indexOfFirst { it == '.' || it == '#' }
+                    if (idx < 0) sel else sel.substring(0, idx)
+                } else null
+                val rest = if (tag != null && sel.startsWith(tag)) sel.substring(tag.length) else sel
+                val tokens = SELECTOR_TOKEN_RE.findAll(rest).map { it.value }.toList()
+                ParsedSelector(true, tag, tokens, sel.contains(' '))
+            }
+        }
 
     /**
      * 等长清洗不可渲染字符——保持字符串长度不变，避免 spans/anchors 偏移错位。
@@ -282,7 +308,7 @@ object RichTextExtractor {
         base: Int, spans: MutableList<StyledSpan>
     ) {
         if (blockText.isEmpty()) return
-        element.select("span,b,strong,em,i,font,a").forEach { inline ->
+        element.select(INLINE_EVALUATOR).forEach { inline ->
             val style = resolveStyle(inline, css, CssRule())
             var color = style.color
             var background = style.background
@@ -379,25 +405,16 @@ object RichTextExtractor {
         return rule
     }
 
-    /** 支持简单选择器：tag、.class、#id、tag.class、tag#id、.a.b。 */
+    /** 支持简单选择器：tag、.class、#id、tag.class、tag#id、.a.b。selector 解析结果走缓存。 */
     private fun selectorMatches(selector: String, tag: String, id: String, classes: Set<String>): Boolean {
-        val sel = selector.trim().lowercase()
-        if (sel.isEmpty()) return false
+        val p = parsedSelector(selector)
+        if (!p.usable) return false
         // 只处理单段选择器（含 tag + 多个 .class/#id），不支持空格后代（后代样式由继承链传递）。
-        if (sel.contains(' ')) return false
-        var s = sel
-        var selTag: String? = null
-        if (s[0].isLetter()) {
-            val idx = s.indexOfFirst { it == '.' || it == '#' }
-            selTag = if (idx < 0) s else s.substring(0, idx)
-            s = if (idx < 0) "" else s.substring(idx)
-        }
-        if (selTag != null && selTag != tag) return false
-        // 解析剩余的 .class / #id 片段。
-        val tokens = SELECTOR_TOKEN_RE.findAll(s).map { it.value }.toList()
-        if (tokens.isEmpty()) return false
-        // 【提速/省电】id/classes 由 resolveStyle 传入时已小写化（每元素一次），此处不再逐规则重建。
-        return tokens.all { t ->
+        if (p.hasSpace) return false
+        if (p.tag != null && p.tag != tag) return false
+        if (p.tokens.isEmpty()) return false
+        // 【提速/省电】selector 的 tag/token 已预解析缓存；id/classes 由 resolveStyle 传入时已小写化。
+        return p.tokens.all { t ->
             if (t.startsWith('#')) t.substring(1) == id
             else t.substring(1) in classes
         }

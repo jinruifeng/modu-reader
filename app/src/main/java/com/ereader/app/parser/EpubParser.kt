@@ -422,7 +422,7 @@ class EpubParser : BookParser {
                             fileName.startsWith("logo.") ||
                             inLogoBox
                         val isInlineIcon = img.parent()?.tagName() == "sup" ||
-                            fileName in setOf("note.png", "cc.png", "0.png", "head.png") ||
+                            fileName in INLINE_ICON_FILES ||
                             (img.hasClass("logo") && !inLogoBox) || img.hasClass("top-img")
                         if (isDecor) {
                             if (decorImage == null) decorImage = path
@@ -452,7 +452,7 @@ class EpubParser : BookParser {
                     var foundHeading = false
                     for (child in doc.body().children().toList()) {
                         val tag = child.tagName().lowercase()
-                        if (tag in setOf("h1", "h2")) {
+                        if (tag in HEADING_TAGS) {
                             foundHeading = true
                             val norm = normalizeHeadingText(child.text())
                             if (norm.isNotBlank() && labels.any { it == norm || it.contains(norm) || norm.contains(it) }) {
@@ -501,6 +501,9 @@ class EpubParser : BookParser {
     private val MULTI_NEWLINE_RE = Regex("\n{3,}")
     // normalizeHeadingText 逐字过滤，原写法每字符重建 setOf，提到类级避免重复分配。
     private val HEADING_DROP_CHARS = setOf('.', '·', '—', '-', '_', '!', '?')
+    // 【提速/省电】图片循环里逐图重建、标题检查里逐章重建的常量集合，提到实例级只分配一次。
+    private val INLINE_ICON_FILES = setOf("note.png", "cc.png", "0.png", "head.png")
+    private val HEADING_TAGS = setOf("h1", "h2")
 
     private fun cssBackgroundImage(
         body: Element,

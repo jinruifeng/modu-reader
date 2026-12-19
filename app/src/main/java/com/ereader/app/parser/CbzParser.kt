@@ -16,6 +16,9 @@ import java.util.zip.ZipInputStream
 class CbzParser : BookParser {
     override val format = BookFormat.CBZ
 
+    /** 文件名非法字符正则：逐页解压都会用到，提到类级只编译一次（上百页的漫画累计省数百次编译）。 */
+    private val ILLEGAL_NAME_RE = Regex("[\\\\/:*?\"<>|]")
+
     override suspend fun parse(context: Context, uri: Uri): ParsedBook = withContext(Dispatchers.IO) {
         val dir = File(context.cacheDir, "cbz_${uri.toString().hashCode()}").apply { mkdirs() }
         val found = mutableListOf<Pair<String, String>>()
@@ -25,7 +28,7 @@ class CbzParser : BookParser {
             var entry = zip.nextEntry
             while (entry != null) {
                 if (!entry.isDirectory && isImage(entry.name)) {
-                    val simpleName = File(entry.name).name.replace(Regex("[\\\\/:*?\"<>|]"), "_")
+                    val simpleName = File(entry.name).name.replace(ILLEGAL_NAME_RE, "_")
                     val dest = File(dir, "${found.size.toString().padStart(5, '0')}_$simpleName")
                     FileOutputStream(dest).use { out -> zip.copyTo(out) }
                     found += entry.name to dest.absolutePath
