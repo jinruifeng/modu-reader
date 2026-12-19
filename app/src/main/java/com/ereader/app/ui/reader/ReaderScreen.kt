@@ -234,6 +234,9 @@ private fun readImageAspect(path: String): Float {
     return aspect
 }
 
+/** 标题归一化时丢弃的句读/装饰符：提到常量，避免每个标题字符都重建 setOf。 */
+private val TITLE_DROP_CHARS = setOf('.', '·', '—', '-', '_', '!', '?', '。', '！', '？')
+
 /** 章标题归一化比较键：全角括号/标点折叠、去空白与句读。供去重比对复用（避免逐章重复归一化全书标题）。 */
 private fun normTitleKey(s: String): String = s.map { c ->
     when (c) {
@@ -242,7 +245,7 @@ private fun normTitleKey(s: String): String = s.map { c ->
         else -> c
     }
 }.joinToString("").filter {
-    !it.isWhitespace() && it !in setOf('.', '·', '—', '-', '_', '!', '?', '。', '！', '？')
+    !it.isWhitespace() && it !in TITLE_DROP_CHARS
 }
 
 private object PagingCache {
@@ -694,10 +697,23 @@ private fun ReaderContent(
             // PDF/CBZ 图片页路径按章解析（含 IO/渲染/写盘），必须在 IO 线程完成，
             // 绝不能放组合线程——否则骨架→完整替换 parsed 时主线程渲染全书导致卡顿/ANR。
             val imagePathByChapter: Map<Int, String?> = withContext(Dispatchers.IO) {
-                chapters.associate { ch ->
-                    ch.index to if (ch.kind == ChapterKind.IMAGES && ch.pages.isEmpty()) {
-                        vm.resolvePageImage(context, ch)
-                    } else null
+                // 【扫描版PDF省电·批量渲染】原实现逐章调 ensurePage：每页一次 openFileDescriptor +
+                // new PdfRenderer（构造即解析整本 PDF 结构）+ 1100px bitmap + JPEG 写盘，几百页的
+                // 扫描书首次打开要重复几百次，是打开慢、发热耗电的大头。改为一次打开批量渲染所有
+                // 缺失页，已缓存页零开销，结果逐页一致。非 PDF 或批量失败则回退原逐章逻辑。
+                val batch = if (chapters.size > 1) vm.resolvePageImages(context, chapters.size) else null
+                if (batch != null) {
+                    chapters.associate { ch ->
+                        ch.index to if (ch.kind == ChapterKind.IMAGES && ch.pages.isEmpty()) {
+                            batch[ch.index]
+                        } else null
+                    }
+                } else {
+                    chapters.associate { ch ->
+                        ch.index to if (ch.kind == ChapterKind.IMAGES && ch.pages.isEmpty()) {
+                            vm.resolvePageImage(context, ch)
+                        } else null
+                    }
                 }
             }
             // 全书目录标题集合：供正文首段去重兜底（《金鳞岂是池中物》NCX 错位时，正文首段

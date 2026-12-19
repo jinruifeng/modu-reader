@@ -451,6 +451,18 @@ class ReaderViewModel(
         } else null
     }
 
+    /**
+     * 【省电/提速】扫描版 PDF 批量渲染：一次 openFD + 一个 PdfRenderer 渲染全书缺失页，
+     * 替代逐章 ensurePage（每页都重新打开并解析整本 PDF）。已缓存页零开销。
+     * 非 PDF 返回 null，调用方回退到原有逐章逻辑。
+     */
+    fun resolvePageImages(context: Context, count: Int): Map<Int, String>? {
+        val b = _book.value ?: return null
+        return if (b.format == BookFormat.PDF) {
+            runCatching { PdfRendererHelper.ensurePages(context, Uri.parse(b.uriString), count) }.getOrNull()
+        } else null
+    }
+
     fun updateTheme(theme: ReaderTheme) {
         viewModelScope.launch { app.container.settings.setTheme(theme) }
     }
