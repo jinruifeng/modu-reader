@@ -270,7 +270,10 @@ private object PagingCache {
     // v20：【字距不一/右边一列不齐·根治】两端对齐判据从「末字墨迹右缘 getBoundingBox」改为
     // 「整行 advance 右缘 getLineRight」，消除中文标点墨迹窄导致的含标点行补偿过冲（实测超 19px）。
     // 判据改变会重写每行 justifyExtraSp，旧缓存是过冲产物，换目录强制重建，避免命中后仍不齐。
-    private const val DIR = "paging_cache_v20"
+    // v21：【字体统一】EPUB 正文不再用原书 CSS 的 Serif 细宋体，改为跟随全局字体（默认 SANS 黑体），
+    // 与 TXT 观感一致。字体改变会重写全部分行换行点与 justifyExtraSp，旧缓存是 Serif 测量产物，
+    // 换目录强制重建，避免命中后测量(旧字体)与渲染(新字体)错位导致排版错乱。
+    private const val DIR = "paging_cache_v21"
     private data class Entry(val key: String, val paging: BookPaging) : java.io.Serializable
 
     /**
@@ -280,7 +283,9 @@ private object PagingCache {
      * 命中即零 IO、零反序列化，真正做到瞬间打开，同时省电。
      * 用 LruCache 按"本"计数（每本一份完整 BookPaging），上限小，内存可控。
      */
-    private val memCache = object : android.util.LruCache<String, BookPaging>(3) {
+    // 容量 3→8：与 ParseCache 内存层同步放大，避免多书切换时分页结果被挤出后全书重新测量分页
+    // （百万字书重新分页数百毫秒且耗 CPU 电量）。sizeOf 按"本"计，系统内存回收兜底。
+    private val memCache = object : android.util.LruCache<String, BookPaging>(8) {
         override fun sizeOf(key: String, value: BookPaging): Int = 1
     }
 

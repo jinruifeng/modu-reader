@@ -31,9 +31,11 @@ object ParseCache {
      * 【进程内解析缓存】同一进程内二次打开/切书返回时，直接复用内存中的完整 ParsedBook，
      * 免去磁盘读取与 Java 反序列化（大书 36MB / 数十万对象，实测数百毫秒且耗 IO/CPU 电量）。
      * 与 PagingCache 的内存层配合，把"二次打开"从"读盘反序列化"降为"纯内存命中"。
-     * 每本书的指纹做 key，LruCache 限 2 本，内存可控。
+     * 每本书的指纹做 key。容量从 2 提到 8：原容量下「打开A→打开B→打开C→回到A」时 A 早被挤出，
+     * 反复切书都会退化到磁盘反序列化。8 本覆盖绝大多数书架的近期阅读集，切书稳定内存秒开。
+     * sizeOf 按"本"计（每本 1），实际大书对象由系统内存回收兜底，不会硬性 OOM。
      */
-    private val memCache = object : android.util.LruCache<String, ParsedBook>(2) {
+    private val memCache = object : android.util.LruCache<String, ParsedBook>(8) {
         override fun sizeOf(key: String, value: ParsedBook): Int = 1
     }
 

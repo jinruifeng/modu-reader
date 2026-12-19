@@ -86,10 +86,22 @@ object ParserFactory {
         if (format == BookFormat.EPUB) {
             // 【二次打开秒开·零成本通道】同进程内已解析过的书，内存命中直接返回完整书：
             // 跳过 parseHead 结构+首屏章 Jsoup 解析、骨架首屏分页、parseRest 磁盘反序列化，
-            // 切书返回时真正瞬间打开且零 CPU/IO。冷启动内存未命中则走下方渐进路径，行为不变。
+            // 切书返回时真正瞬间打开且零 CPU/IO。
             ParseCache.getIfMemory(uri, format)?.let { cached ->
                 if (cached.chapters.isNotEmpty()) return ProgressiveBook(cached)
             }
+            // 【二次打开·磁盘直达通道·根治"切书回来又重新解析"】
+            // 旧逻辑内存 miss 后无条件走 parseHead 骨架首屏：解析结构+24 章 → 显示"正在排版"占位页
+            // → 后台 parseRest 再读磁盘缓存反序列化 → 跳变到完整书 → 全书重新分页。用户看到的就是
+            // "明明解析过、再进来还要等、还跳一下"。若磁盘已有上次解析好的完整书（绝大多数二次打开
+            // 都属于此），这里直接在 IO 线程反序列化整本返回，跳过骨架阶段与后台二次分页，一次到位、
+            // 无跳变。只有磁盘也无缓存（首次打开）才走渐进骨架路径，保持首屏毫秒级呈现。
+            withContext(Dispatchers.IO) {
+                ParseCache.get(context, uri, format)?.let { cached ->
+                    if (cached.chapters.isNotEmpty()) return@withContext ProgressiveBook(cached)
+                }
+                null
+            }?.let { return it }
             val parser = parserFor(format) as EpubParser
             val head = parser.parseHead(context, uri, startChapter)
             return ProgressiveBook(head.book, head)

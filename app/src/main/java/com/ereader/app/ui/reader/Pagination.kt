@@ -209,14 +209,6 @@ object Paginator {
         val current = mutableListOf<PageBlock>()
         var usedPx = 0f
 
-        // 【字体一致性】本章「主字体」= 出现最多的段落字体提示。原书偶尔把个别短句
-        // （如「请勿商业传播！」里的「传播」）拆成带特殊字体（宋体 serif）的独立 span，
-        // 夹在黑体正文里形成突兀的字体碎片。主字体用于识别并归队这类少数派短段落。
-        val dominantFont = styledSpans.asSequence()
-            .filter { it.isParagraphStyle && it.fontFamilyHint != null }
-            .groupingBy { it.fontFamilyHint }.eachCount()
-            .maxByOrNull { it.value }?.key
-
         fun flush() {
             if (current.isNotEmpty()) {
                 pages += BookPage(
@@ -284,20 +276,17 @@ object Paginator {
                         }
                     } else null
 
-                    // 字体族：EPUB 段落样式覆盖全局（宋体=serif / 黑体=sans / 楷体≈serif / 等宽=mono）。
-                    // 【字体突变修复】原书常把个别短句（如「请勿商业传播！」里的「传播」）拆成带
-                    // 特殊字体的独立 span，夹在正文里形成突兀的字体碎片。两种归队规则：
-                    //  ① 中性色（黑白灰/非鲜艳）段落样式——渲染层本就不上色，其字体同属噪声，
-                    //     跟随全局正文；鲜艳色标题（深绿/紫/橙红）字体照常保留，精排不受影响。
-                    //  ② 极短段落（≤6字）且字体是本章少数派——归队到主字体（dominantFont），
-                    //     避免「传播」宋体夹在黑体正文里。
+                    // 【字体统一】用户要求 TXT 与 EPUB 正文字体观感一致：TXT 用全局字体（默认
+                    // SANS 黑体，笔画粗、清晰），而 EPUB 旧逻辑让原书 CSS 的 font-family 覆盖全局，
+                    // 常被映射成 Serif 细宋体，显得细、淡、看不清。现改为：正文一律跟随全局字体，
+                    // 忽略原书字体提示；仅在鲜艳色语义标题（深绿/紫/橙红，精排需要）时才保留原书字体。
+                    // 这样 TXT/EPUB 正文都用用户设置里选的字体，切换格式不再忽粗忽细。
+                    // 分页测量与渲染两侧同规则（见 ReaderScreen 行渲染的 fontFamilyHint 处理），换行点严格一致。
                     val rawFontHint = paraStyle?.fontFamilyHint
                     val fontHint = when {
                         rawFontHint == null -> null
-                        paraStyle.color != null && !isVividTextColor(paraStyle.color) -> null
-                        dominantFont != null && rawFontHint != dominantFont && src.text.trim().length <= 6 ->
-                            dominantFont
-                        else -> rawFontHint
+                        paraStyle.color != null && isVividTextColor(paraStyle.color) -> rawFontHint
+                        else -> null
                     }
                     val resolvedFontFamily = epubFontFamily(fontHint)
                         ?: baseFontFamily ?: style.fontFamily
