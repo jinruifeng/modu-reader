@@ -80,6 +80,12 @@ object ParserFactory {
         context: Context, uri: Uri, format: BookFormat, startChapter: Int
     ): ProgressiveBook {
         if (format == BookFormat.EPUB) {
+            // 【二次打开秒开·零成本通道】同进程内已解析过的书，内存命中直接返回完整书：
+            // 跳过 parseHead 结构+首屏章 Jsoup 解析、骨架首屏分页、parseRest 磁盘反序列化，
+            // 切书返回时真正瞬间打开且零 CPU/IO。冷启动内存未命中则走下方渐进路径，行为不变。
+            ParseCache.getIfMemory(uri, format)?.let { cached ->
+                if (cached.chapters.isNotEmpty()) return ProgressiveBook(cached)
+            }
             val parser = parserFor(format) as EpubParser
             val head = parser.parseHead(context, uri, startChapter)
             return ProgressiveBook(head.book, head)

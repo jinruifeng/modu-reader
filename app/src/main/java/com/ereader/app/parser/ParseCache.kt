@@ -60,6 +60,17 @@ object ParseCache {
 
     private fun keyOf(path: String): String = Integer.toHexString(path.hashCode())
 
+    /**
+     * 【二次打开秒开·零成本通道】只查进程内内存缓存，不读磁盘、不反序列化。
+     * 同进程内切书返回/重进已读过的书时，完整 ParsedBook 已在内存，直接返回即可——
+     * 跳过 parseHead 的结构解析 + 首屏章 Jsoup + 骨架分页，也跳过 parseRest 的磁盘读取。
+     * 冷启动（内存未命中）返回 null，走原有 parseHead → parseRest 渐进路径，行为不变。
+     */
+    fun getIfMemory(uri: Uri, format: BookFormat): ParsedBook? {
+        val fp = fingerprint(uri) ?: return null
+        return memCache.get("${fp.first}|${fp.second}|${fp.third}|${format.name}")
+    }
+
     fun get(context: Context, uri: Uri, format: BookFormat): ParsedBook? {
         val fp = fingerprint(uri) ?: return null
         val memKey = "${fp.first}|${fp.second}|${fp.third}|${format.name}"

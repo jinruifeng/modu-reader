@@ -62,7 +62,13 @@ class EpubParser : BookParser {
         val spans: List<StyledSpan>,
         val anchors: Map<String, Int>,
         val images: List<String>,
-        val html: String,
+        /**
+         * 【提速/省电】预提取的章标题（h1/h2/title），供 buildBook 给"目录未覆盖的 spine 文件"命名。
+         * 旧实现存整章 body.html()（每章一次完整 DOM 序列化），buildBook 再 Jsoup.parse 一次还原
+         * DOM 只为取一个标题——数百~上千章累计双倍 DOM 开销，且这段 HTML 随 ParseCache 落盘膨胀。
+         * 现在解析时 DOM 已就位，顺手取一个短字符串即可，CPU 与缓存体积双降，正文/排版零变化。
+         */
+        val headingHint: String? = null,
         /** 章首装饰图（定制 EPUB 的 topimg），与正文插图分开，显示在扉页。 */
         val decorImage: String? = null
     )
@@ -457,12 +463,16 @@ class EpubParser : BookParser {
                 val body = doc.body()
                 val extracted = runCatching { RichTextExtractor.extract(body, cssRules, anchorTargets) }
                     .getOrElse { RichTextExtractor.Extracted(extractText(body), emptyList()) }
+                // 【提速/省电】原先存 body.html()（整章 DOM 序列化，大章可达数十 KB）再在
+                // buildBook 里 Jsoup.parse 还原，纯为给"目录未覆盖章"取一个标题。DOM 此刻还在，
+                // 直接取标题即可，省掉每章一次完整序列化 + 二次解析 + 落盘体积膨胀。
+                val headingHint = firstTag(body, "h1", "h2", "title")
                 seq to FileContent(
                     text = extracted.text,
                     spans = extracted.spans,
                     anchors = extracted.anchorOffsets,
                     images = images,
-                    html = body.html(),
+                    headingHint = headingHint,
                     decorImage = decorImage
                 )
                 }
@@ -614,7 +624,8 @@ class EpubParser : BookParser {
             if (href in covered) return@forEach
             val fc = fileCache[seq] ?: return@forEach
             if (fc.text.isBlank() && fc.images.isEmpty()) return@forEach
-            val rawLabel = firstTag(Jsoup.parse(fc.html).body(), "h1", "h2", "title")
+            // 【提速/省电】直接用解析阶段预提取的标题，不再 Jsoup.parse(fc.html) 二次解析整章 DOM。
+            val rawLabel = fc.headingHint
             val label = rawLabel?.let { r ->
                 ChapterTitleRecognizer.recognizeLine(r)?.displayTitle
                     ?: r.replace("\uFFFD", "").trim().take(60)

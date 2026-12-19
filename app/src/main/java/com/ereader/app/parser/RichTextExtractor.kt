@@ -29,6 +29,15 @@ object RichTextExtractor {
     private val CSS_RULE_RE = Regex("([^{}]+)\\{([^{}]*)\\}")
     private val DIGITS_RE = Regex("\\d+")
 
+    // 【提速/省电·CSS 层叠热路径】百万字 EPUB 有数万元素，每个元素都要对全部 CSS 规则逐条
+    // 匹配。① 原本每条规则都重新 lowercase 元素的 id 和 classes 并 map 出新 List（巨量临时
+    // 对象）；改为每个元素预计算一次小写 id/class 集合，全局复用。② 行内强调选择器
+    // "span,b,strong,em,i,font,a" 原本每次 select(String) 都要 QueryParser 重新解析查询串；
+    // 预编译成 Evaluator 一次解析、处处复用。③ setOf(b/strong) 提到常量。三者纯等价，
+    // 显著降低解析期 CPU 占用与 GC 压力（首次打开发热/耗电的主因）。
+    private val EMPHASIS_TAGS = setOf("b", "strong")
+    private val INLINE_EVALUATOR = org.jsoup.select.QueryParser.parse("span,b,strong,em,i,font,a")
+
     /**
      * 等长清洗不可渲染字符——保持字符串长度不变，避免 spans/anchors 偏移错位。
      * U+FFFD 替换符、私有区 E000~F8FF（自定义字体缺字时显示为方块）、
@@ -165,7 +174,7 @@ object RichTextExtractor {
                 // 而段落样式 span 只带 p 自身颜色（常为 null）——两头都丢，原书精排效果全无。
                 // 这里把覆盖整段的唯一 span 的 color/background/bold 合并进段落样式 span，
                 // 渲染层按 isParagraphStyle 鲜艳标题色 / isBlock 标签块忠实还原原书 CSS。
-                val wholeSpan = element.select("span,b,strong,em,i,font,a").firstOrNull {
+                val wholeSpan = element.select(INLINE_EVALUATOR).firstOrNull {
                     it.text().trim() == t
                 }
                 val wholeStyle = wholeSpan?.let { resolveStyle(it, css, CssRule()) }
@@ -278,7 +287,7 @@ object RichTextExtractor {
             var color = style.color
             var background = style.background
             var bold = style.bold
-            if (bold == null) bold = inline.tagName() in setOf("b", "strong")
+            if (bold == null) bold = inline.tagName().lowercase() in EMPHASIS_TAGS
             val needle = inline.text().trim()
             if (needle.isEmpty()) return@forEach
             // 短文本+纯色背景 = 精排的「标签块」（如「挑选机制」「任务类型」）。
@@ -313,11 +322,11 @@ object RichTextExtractor {
         element: Element, css: Map<String, CssRule>, segmentText: String,
         base: Int, spans: MutableList<StyledSpan>
     ) {
-        element.select("span,b,strong,em,i,font,a").forEach { inline ->
+        element.select(INLINE_EVALUATOR).forEach { inline ->
             val style = resolveStyle(inline, css, CssRule())
             var color = style.color
             var background = style.background
-            val bold = style.bold ?: (inline.tagName() in setOf("b", "strong"))
+            val bold = style.bold ?: (inline.tagName().lowercase() in EMPHASIS_TAGS)
             val needle = inline.text().trim()
             if (needle.isEmpty()) return@forEach
             // 与 collectInline 一致：仅段内唯一出现的短文本才是标签块；正文反复词丢弃底色。
@@ -341,13 +350,17 @@ object RichTextExtractor {
     /** 层叠解析：继承 + 标签默认 + 类/后代选择器 + inline。 */
     private fun resolveStyle(element: Element, css: Map<String, CssRule>, inherited: CssRule): CssRule {
         var rule = inherited
+        // 【提速/省电】元素级 tag/id/class 只小写化一次。旧实现在 selectorMatches 内对每条 CSS
+        // 规则重复做 `id.lowercase()` 和 `classes.map{lowercase}`——百万字书数万元素 × 数百规则
+        // = 百万级临时字符串/列表分配，是首次解析 CPU 满载、发热耗电的隐藏大头。
+        val tagLower = element.tagName().lowercase()
         // 标签选择器（p/h1/h2/body...）：作为该元素的基础样式。
-        css[element.tagName().lowercase()]?.let { rule = rule.merge(it) }
+        css[tagLower]?.let { rule = rule.merge(it) }
         // 类选择器与复合选择器：按 id/class 组合逐条匹配。
-        val eid = element.id()
-        val classes = element.classNames()
+        val eidLower = element.id().lowercase()
+        val classesLower = element.classNames().map { it.lowercase() }.toSet()
         css.forEach { (selector, r) ->
-            if (selectorMatches(selector, element.tagName().lowercase(), eid, classes)) {
+            if (selectorMatches(selector, tagLower, eidLower, classesLower)) {
                 rule = rule.merge(r)
             }
         }
@@ -355,7 +368,7 @@ object RichTextExtractor {
         parseInlineStyle(element.attr("style"))?.let { rule = rule.merge(it) }
 
         // 标题标签语义兜底：即使 CSS 没写，标题也要加粗/有色（经典阅读风格）。
-        when (element.tagName().lowercase()) {
+        when (tagLower) {
             "h1" -> {
                 rule = rule.copy(bold = rule.bold ?: true, color = rule.color ?: COLOR_GREEN)
             }
@@ -383,9 +396,10 @@ object RichTextExtractor {
         // 解析剩余的 .class / #id 片段。
         val tokens = SELECTOR_TOKEN_RE.findAll(s).map { it.value }.toList()
         if (tokens.isEmpty()) return false
+        // 【提速/省电】id/classes 由 resolveStyle 传入时已小写化（每元素一次），此处不再逐规则重建。
         return tokens.all { t ->
-            if (t.startsWith('#')) t.substring(1) == id.lowercase()
-            else t.substring(1) in classes.map { it.lowercase() }
+            if (t.startsWith('#')) t.substring(1) == id
+            else t.substring(1) in classes
         }
     }
 
